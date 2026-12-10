@@ -19,7 +19,7 @@ const ALLOWED_ORIGINS = new Set([
   "https://drivekit-rojak.my.id",
   "https://drivekit-rojak.vercel.app",
   "https://drivekit-tes.vercel.app",
-  "http://localhost:3000",
+  "www.drivekit-rojak.my.id",
   "http://localhost:5173",
   "http://127.0.0.1:3000",
 ]);
