@@ -11,7 +11,7 @@ const RATE_LIMIT_PER_HOUR = 60;
 const MAX_MESSAGE_LEN = 3000;
 const MAX_HISTORY_ITEMS = 12;
 const MAX_TOTAL_PAYLOAD = 12000;
-const RUNCOMPUTER_TIMEOUT_MS = 24000;
+const RUNCOMPUTER_TIMEOUT_MS = 22000;
 const RUNCOMPUTER_ENDPOINT = "https://api.runcomputer.id/v1/chat/completions";
 const DEFAULT_RUNCOMPUTER_MODEL = "runcomputer/auto-hemat";
 
@@ -718,8 +718,12 @@ async function handleRequest(req, res) {
   ];
 
   const controller = new AbortController();
+  const requestStartedAt = Date.now();
+  let upstreamHeadersAt = null;
+  let timedOut = false;
 
   const timeoutId = setTimeout(() => {
+    timedOut = true;
     controller.abort();
   }, RUNCOMPUTER_TIMEOUT_MS);
 
@@ -727,28 +731,41 @@ async function handleRequest(req, res) {
     const model =
       process.env.RUNCOMPUTER_MODEL || DEFAULT_RUNCOMPUTER_MODEL;
 
-    const response = await fetch(
-      RUNCOMPUTER_ENDPOINT,
-      {
-        method: "POST",
+    console.info("[Rojak AI] Mengirim request ke RunComputer.", {
+      model,
+      messageCount: validation.messages.length,
+      promptCharacters: messages.reduce((sum, item) => sum + item.content.length, 0),
+    });
 
-        headers: {
-          Authorization: `Bearer ${apiKey}`,
-          "Content-Type": "application/json",
-        },
+    const response = await fetch(RUNCOMPUTER_ENDPOINT, {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${apiKey}`,
+        "Content-Type": "application/json",
+        Accept: "application/json",
+      },
+      body: JSON.stringify({
+        model,
+        messages,
+        temperature: 0.2,
+        max_tokens: 1000,
+      }),
+      signal: controller.signal,
+    });
 
-        body: JSON.stringify({
-          model,
-          messages,
-          temperature: 0.2,
-          max_tokens: 1000,
-        }),
-
-        signal: controller.signal,
-      }
-    );
+    upstreamHeadersAt = Date.now();
+    console.info("[Rojak AI] RunComputer mengirim headers.", {
+      status: response.status,
+      timeToHeadersMs: upstreamHeadersAt - requestStartedAt,
+    });
 
     const responseText = await response.text();
+    console.info("[Rojak AI] Respons RunComputer selesai dibaca.", {
+      status: response.status,
+      timeToHeadersMs: upstreamHeadersAt - requestStartedAt,
+      totalMs: Date.now() - requestStartedAt,
+      responseBytes: Buffer.byteLength(responseText, "utf8"),
+    });
 
     let result;
 
@@ -811,16 +828,22 @@ async function handleRequest(req, res) {
       reply: answer.trim(),
     });
   } catch (error) {
-    if (error?.name === "AbortError") {
+    if (timedOut || error?.name === "AbortError") {
+      console.error("[Rojak AI] Timeout saat menunggu RunComputer.", {
+        timeoutMs: RUNCOMPUTER_TIMEOUT_MS,
+        elapsedMs: Date.now() - requestStartedAt,
+        receivedHeaders: upstreamHeadersAt !== null,
+      });
       return sendJson(res, 504, {
-        error: "Permintaan terlalu lama. Silakan coba lagi.",
+        error: "Layanan AI tidak merespons dalam 22 detik. Silakan coba lagi.",
+        code: "RUNCOMPUTER_TIMEOUT",
       });
     }
 
-    console.error(
-      "Rojak AI server error:",
-      error?.message || error
-    );
+    console.error("[Rojak AI] Request ke RunComputer gagal.", {
+      elapsedMs: Date.now() - requestStartedAt,
+      message: error?.message || "Unknown error",
+    });
 
     return sendJson(res, 500, {
       error: "Terjadi kesalahan pada server. Coba lagi nanti.",
