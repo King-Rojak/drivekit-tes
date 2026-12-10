@@ -2,8 +2,8 @@
 // Rojak AI — Vercel Serverless Function
 //
 // Environment Variables yang diperlukan:
-// OPENROUTER_API_KEY = API key OpenRouter
-// SITE_URL = URL frontend kamu (opsional)
+// RUNCOMPUTER_API_KEY = API key RunComputer
+// RUNCOMPUTER_MODEL = model RunComputer (opsional)
 
 const RATE_LIMIT_PER_MINUTE = 8;
 const RATE_LIMIT_PER_HOUR = 60;
@@ -11,7 +11,9 @@ const RATE_LIMIT_PER_HOUR = 60;
 const MAX_MESSAGE_LEN = 3000;
 const MAX_HISTORY_ITEMS = 12;
 const MAX_TOTAL_PAYLOAD = 12000;
-const OPENROUTER_TIMEOUT_MS = 15000;
+const RUNCOMPUTER_TIMEOUT_MS = 30000;
+const RUNCOMPUTER_ENDPOINT = "https://api.runcomputer.id/v1/chat/completions";
+const DEFAULT_RUNCOMPUTER_MODEL = "runcomputer/auto-hemat";
 
 const ALLOWED_ORIGINS = new Set([
   "https://drivekit-rojak.vercel.app",
@@ -648,10 +650,10 @@ async function handleRequest(req, res) {
     });
   }
 
-  const apiKey = process.env.OPENROUTER_API_KEY;
+  const apiKey = process.env.RUNCOMPUTER_API_KEY;
 
   if (!apiKey) {
-    console.error("OPENROUTER_API_KEY belum dikonfigurasi.");
+    console.error("RUNCOMPUTER_API_KEY belum dikonfigurasi.");
 
     return sendJson(res, 500, {
       error: "Server belum dikonfigurasi dengan benar.",
@@ -711,27 +713,24 @@ async function handleRequest(req, res) {
 
   const timeoutId = setTimeout(() => {
     controller.abort();
-  }, OPENROUTER_TIMEOUT_MS);
+  }, RUNCOMPUTER_TIMEOUT_MS);
 
   try {
-    const siteUrl =
-      process.env.SITE_URL ||
-      "https://drivekit-rojak.vercel.app";
+    const model =
+      process.env.RUNCOMPUTER_MODEL || DEFAULT_RUNCOMPUTER_MODEL;
 
     const response = await fetch(
-      "https://openrouter.ai/api/v1/chat/completions",
+      RUNCOMPUTER_ENDPOINT,
       {
         method: "POST",
 
         headers: {
           Authorization: `Bearer ${apiKey}`,
           "Content-Type": "application/json",
-          "HTTP-Referer": siteUrl,
-          "X-Title": "Rojak DriveK1t",
         },
 
         body: JSON.stringify({
-          model: "openrouter/auto",
+          model,
           messages,
           temperature: 0.2,
           max_tokens: 1000,
@@ -748,7 +747,7 @@ async function handleRequest(req, res) {
     try {
       result = JSON.parse(responseText);
     } catch {
-      console.error("Respons OpenRouter bukan JSON.");
+      console.error("Respons RunComputer bukan JSON.");
 
       return sendJson(res, 502, {
         error: "Respons AI tidak dapat dibaca. Coba lagi nanti.",
@@ -756,7 +755,7 @@ async function handleRequest(req, res) {
     }
 
     if (!response.ok) {
-      console.error("OpenRouter error:", {
+      console.error("RunComputer error:", {
         status: response.status,
         message: result?.error?.message || "Unknown error",
       });
@@ -793,7 +792,7 @@ async function handleRequest(req, res) {
     const answer = result?.choices?.[0]?.message?.content;
 
     if (typeof answer !== "string" || !answer.trim()) {
-      console.error("OpenRouter tidak mengembalikan jawaban teks.");
+      console.error("RunComputer tidak mengembalikan jawaban teks.");
 
       return sendJson(res, 502, {
         error: "AI tidak memberikan jawaban. Silakan coba lagi.",
