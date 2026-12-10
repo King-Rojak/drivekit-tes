@@ -11,6 +11,8 @@
     API_ENDPOINT: "/api/ai",
     MAX_MESSAGE_LEN: 2000,
     MAX_HISTORY: 10,
+    MAX_IMAGE_BYTES: 8 * 1024 * 1024,
+    MAX_IMAGE_DATA_CHARS: 2_400_000,
     STORAGE_KEY: "rojak_ai_history_v1"
   };
 
@@ -27,7 +29,8 @@
     history: [],
     scrollY: 0,
     typingTimer: null,
-    typingActive: false
+    typingActive: false,
+    selectedImage: null
   };
 
   /* ---------- ICONS ---------- */
@@ -41,6 +44,8 @@
     <line x1="22" y1="2" x2="11" y2="13"/>
     <polygon points="22 2 15 22 11 13 2 9 22 2"/>
   </svg>`;
+
+  const ICON_IMAGE = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="3"/><circle cx="8.5" cy="8.5" r="1.5"/><path d="m21 15-5-5L5 21"/></svg>`;
 
   const ICON_RESET = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
     <path d="M20.49 9A9 9 0 0 0 5.64 5.64L3 8"/>
@@ -240,6 +245,10 @@
       return msg;
     }
 
+    if (options.image) {
+      const image = el("img", { class: "rojak-ai-attachment-preview", src: options.image, alt: "Foto yang dikirim" });
+      bubble.appendChild(image);
+    }
     if (content) {
       bubble.appendChild(el("div", { class: "rojak-ai-bubble-inner", html: renderRichText(content) }));
     }
@@ -378,6 +387,59 @@
     state.open ? closePanel() : openPanel();
   }
 
+  async function prepareImage(file) {
+    if (!file || !file.type || !/^image\/(jpeg|png|webp)$/i.test(file.type)) {
+      throw new Error("Pilih foto JPG, PNG, atau WebP.");
+    }
+    if (file.size > CONFIG.MAX_IMAGE_BYTES) throw new Error("Ukuran foto maksimal 8 MB.");
+
+    let bitmap;
+    try {
+      bitmap = await createImageBitmap(file);
+    } catch (_) {
+      throw new Error("Foto tidak dapat dibaca. Coba simpan sebagai JPG atau PNG.");
+    }
+
+    const maxSide = 1600;
+    const scale = Math.min(1, maxSide / Math.max(bitmap.width, bitmap.height));
+    const canvas = document.createElement("canvas");
+    canvas.width = Math.max(1, Math.round(bitmap.width * scale));
+    canvas.height = Math.max(1, Math.round(bitmap.height * scale));
+    const ctx = canvas.getContext("2d", { alpha: false });
+    ctx.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+    bitmap.close?.();
+
+    let dataUrl = canvas.toDataURL("image/jpeg", 0.82);
+    if (dataUrl.length > CONFIG.MAX_IMAGE_DATA_CHARS) {
+      dataUrl = canvas.toDataURL("image/jpeg", 0.65);
+    }
+    if (dataUrl.length > CONFIG.MAX_IMAGE_DATA_CHARS) {
+      throw new Error("Foto masih terlalu besar setelah diperkecil. Pilih foto lain.");
+    }
+    return dataUrl;
+  }
+
+  function setSelectedImage(dataUrl) {
+    state.selectedImage = dataUrl || null;
+    const preview = document.getElementById("rojakAiImagePreview");
+    if (!preview) return;
+    preview.innerHTML = "";
+    preview.hidden = !state.selectedImage;
+    if (state.selectedImage) {
+      preview.appendChild(el("img", { src: state.selectedImage, alt: "Pratinjau foto" }));
+      preview.appendChild(el("span", { text: "Foto siap dikirim" }));
+      preview.appendChild(el("button", {
+        type: "button", class: "rojak-ai-image-remove", text: "×",
+        title: "Hapus foto", "aria-label": "Hapus foto",
+        onclick: () => {
+          setSelectedImage(null);
+          const picker = document.getElementById("rojakAiImageInput");
+          if (picker) picker.value = "";
+        }
+      }));
+    }
+  }
+
   /* ---------- SEND ---------- */
 
   async function sendMessage() {
@@ -387,7 +449,8 @@
     if (!input) return;
 
     const text = (input.value || "").trim();
-    if (!text) return;
+    const imageData = state.selectedImage;
+    if (!text && !imageData) return;
 
     if (text.length > CONFIG.MAX_MESSAGE_LEN) {
       alert("Pesan terlalu panjang.");
@@ -400,15 +463,19 @@
     if (sugg) sugg.remove();
 
     const ts = Date.now();
-    appendMessageEl("user", text, ts);
+    appendMessageEl("user", text || "Tolong analisis foto ini.", ts, { image: imageData });
 
-    state.history.push({ role: "user", content: text, ts });
+    const userContent = text || (imageData ? "Tolong analisis foto ini." : "");
+    state.history.push({ role: "user", content: userContent, ts });
     // Persist the user's turn immediately so a reload or failed upstream request
     // does not silently discard the latest conversation context.
     saveHistory();
 
     input.value = "";
     autoGrow(input);
+    setSelectedImage(null);
+    const imagePicker = document.getElementById("rojakAiImageInput");
+    if (imagePicker) imagePicker.value = "";
 
     state.sending = true;
     const sendBtn = document.getElementById("rojakAiSend");
@@ -420,6 +487,13 @@
       const payloadMessages = state.history
         .slice(-CONFIG.MAX_HISTORY)
         .map(m => ({ role: m.role, content: m.content }));
+      if (imageData && payloadMessages.length) {
+        const last = payloadMessages[payloadMessages.length - 1];
+        last.content = [
+          { type: "text", text: userContent },
+          { type: "image_url", image_url: { url: imageData, detail: "high" } }
+        ];
+      }
 
       const controller = new AbortController();
       const timeoutId = setTimeout(() => controller.abort(), 26000);
@@ -592,14 +666,28 @@
       html: ICON_SEND
     });
 
+    const imagePicker = el("input", {
+      type: "file", id: "rojakAiImageInput", accept: "image/jpeg,image/png,image/webp",
+      class: "rojak-ai-image-input", "aria-label": "Pilih foto"
+    });
+    const imageButton = el("button", {
+      class: "rojak-ai-image-button", type: "button", id: "rojakAiImageButton",
+      title: "Kirim foto soal atau tabel Excel", "aria-label": "Pilih foto", html: ICON_IMAGE
+    });
+    const imagePreview = el("div", { class: "rojak-ai-image-preview", id: "rojakAiImagePreview" });
+    imagePreview.hidden = true;
+
     const footer = el("div", { class: "rojak-ai-footer" }, [
+      imagePreview,
       el("div", { class: "rojak-ai-input-row" }, [
+        imageButton,
+        imagePicker,
         textarea,
         sendBtn
       ]),
       el("div", {
         class: "rojak-ai-hint",
-        text: "Rojak AI bisa salah. Cek ulang rumus penting."
+        text: "Kirim foto soal Excel atau tanyakan rumus. Rojak AI bisa salah, cek ulang hasilnya."
       })
     ]);
 
@@ -631,6 +719,23 @@
 
     const sendBtn = document.getElementById("rojakAiSend");
     if (sendBtn) sendBtn.addEventListener("click", sendMessage);
+
+    const imageButton = document.getElementById("rojakAiImageButton");
+    const imagePicker = document.getElementById("rojakAiImageInput");
+    if (imageButton && imagePicker) {
+      imageButton.addEventListener("click", () => imagePicker.click());
+      imagePicker.addEventListener("change", async () => {
+        const file = imagePicker.files && imagePicker.files[0];
+        if (!file) return;
+        try {
+          const dataUrl = await prepareImage(file);
+          setSelectedImage(dataUrl);
+        } catch (error) {
+          alert(error.message || "Foto tidak dapat diproses.");
+          imagePicker.value = "";
+        }
+      });
+    }
 
     const textarea = document.getElementById("rojakAiInput");
     if (textarea) {

@@ -709,6 +709,26 @@
 
 body.rojak-ai-no-scroll { overflow: hidden; }
 
+
+/* Image attachment controls for Excel photo questions */
+.rojak-ai-image-input { display: none !important; }
+.rojak-ai-image-button {
+  flex: 0 0 32px; width: 32px; height: 34px; display: grid; place-items: center;
+  padding: 0; margin: 0 1px 2px 0; border: 0; border-radius: 7px;
+  background: transparent; color: #a9ada5; cursor: pointer;
+}
+.rojak-ai-image-button:hover { background: #20221f; color: #e5e7e2; }
+.rojak-ai-image-button svg { width: 19px; height: 19px; }
+.rojak-ai-image-preview {
+  display: flex; align-items: center; gap: 9px; min-height: 48px;
+  margin: 0 0 8px; padding: 6px 9px; border: 1px solid #30322f;
+  border-radius: 8px; background: #0b0c0b; color: #c8ccc4; font-size: 11px;
+}
+.rojak-ai-image-preview[hidden] { display: none !important; }
+.rojak-ai-image-preview img { width: 38px; height: 38px; object-fit: cover; border-radius: 5px; }
+.rojak-ai-image-remove { margin-left: auto; border: 0; background: transparent; color: #d95735; font-size: 22px; cursor: pointer; }
+.rojak-ai-attachment-preview { display: block; max-width: min(100%, 260px); max-height: 220px; margin: 0 0 8px; border-radius: 7px; object-fit: contain; }
+
 /* ============================================================
    12. RESPONSIVE — MOBILE FULLSCREEN
 ============================================================ */
