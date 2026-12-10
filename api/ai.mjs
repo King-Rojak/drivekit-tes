@@ -11,7 +11,7 @@ const RATE_LIMIT_PER_HOUR = 60;
 const MAX_MESSAGE_LEN = 3000;
 const MAX_HISTORY_ITEMS = 12;
 const MAX_TOTAL_PAYLOAD = 12000;
-const RUNCOMPUTER_TIMEOUT_MS = 30000;
+const RUNCOMPUTER_TIMEOUT_MS = 24000;
 const RUNCOMPUTER_ENDPOINT = "https://api.runcomputer.id/v1/chat/completions";
 const DEFAULT_RUNCOMPUTER_MODEL = "runcomputer/auto-hemat";
 
@@ -540,10 +540,15 @@ function validateMessages(messages) {
       };
     }
 
-    cleanMessages.push({
-      role: message.role,
-      content,
-    });
+    const previous = cleanMessages[cleanMessages.length - 1];
+
+    // Riwayat lokal dapat berisi beberapa pesan user berurutan
+    // ketika permintaan sebelumnya gagal sebelum balasan assistant tersimpan.
+    if (previous && previous.role === message.role) {
+      previous.content = `${previous.content}\n\n${content}`;
+    } else {
+      cleanMessages.push({ role: message.role, content });
+    }
   }
 
   // Pastikan pesan pertama berasal dari pengguna.
