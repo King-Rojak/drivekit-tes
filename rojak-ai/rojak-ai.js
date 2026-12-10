@@ -403,6 +403,7 @@
     appendMessageEl("user", text, ts);
 
     state.history.push({ role: "user", content: text, ts });
+    saveHistory();
 
     input.value = "";
     autoGrow(input);
@@ -419,7 +420,9 @@
         .map(m => ({ role: m.role, content: m.content }));
 
       const controller = new AbortController();
-      const timeoutId = setTimeout(() => controller.abort(), 26000);
+      // Backend menghentikan request upstream pada 22 detik; beri jeda
+      // agar frontend sempat menerima pesan error JSON dari backend.
+      const timeoutId = setTimeout(() => controller.abort(), 24000);
 
       let res;
       try {
@@ -451,6 +454,9 @@
           // Response bukan JSON — biasanya HTML error dari Vercel
           errMsg = "ERROR " + res.status + " — Response bukan JSON. Cek Vercel Logs.";
         }
+        // Jangan masukkan pesan user yang gagal ke konteks API berikutnya.
+        state.history = state.history.filter(m => m.ts !== ts);
+        saveHistory();
         appendMessageEl("assistant", errMsg, Date.now(), { typewriter: true });
         return;
       }
@@ -458,17 +464,22 @@
       const data = await res.json();
       const reply = (data && data.reply) ? String(data.reply) : "Maaf, tidak ada balasan.";
 
+      // Simpan balasan ke konteks sebelum animasi selesai agar pengiriman
+      // berikutnya tidak membuat dua pesan user berurutan.
+      state.history.push({ role: "assistant", content: reply, ts: Date.now() });
+      saveHistory();
+
       appendMessageEl("assistant", reply, Date.now(), {
-        typewriter: true,
-        onDone: function () {
-          state.history.push({ role: "assistant", content: reply, ts: Date.now() });
-          saveHistory();
-        }
+        typewriter: true
       });
 
     } catch (err) {
       removeTypingEl();
       console.error("[Rojak AI] fetch error:", err);
+
+      // Batalkan penyimpanan prompt yang tidak memperoleh balasan.
+      state.history = state.history.filter(m => m.ts !== ts);
+      saveHistory();
 
       const errorMessage =
         err?.message === "TIMEOUT"
