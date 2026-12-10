@@ -16,6 +16,7 @@ const RUNCOMPUTER_ENDPOINT = "https://api.runcomputer.id/v1/chat/completions";
 const DEFAULT_RUNCOMPUTER_MODEL = "runcomputer/auto-hemat";
 
 const ALLOWED_ORIGINS = new Set([
+  "https://drivekit-rojak.my.id",
   "https://drivekit-rojak.vercel.app",
   "https://drivekit-tes.vercel.app",
   "http://localhost:3000",
