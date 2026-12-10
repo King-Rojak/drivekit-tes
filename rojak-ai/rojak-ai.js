@@ -444,8 +444,8 @@
         let errMsg = "Maaf, Rojak AI sedang mengalami masalah. Coba lagi beberapa saat.";
         try {
           const j = await res.json();
-          if (j && j.message) {
-            errMsg = j.message;
+          if (j && (j.error || j.message)) {
+            errMsg = j.error || j.message;
           }
         } catch (_) {
           // Response bukan JSON — biasanya HTML error dari Vercel
