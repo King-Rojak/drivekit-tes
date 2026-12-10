@@ -419,7 +419,7 @@
         .map(m => ({ role: m.role, content: m.content }));
 
       const controller = new AbortController();
-      const timeoutId = setTimeout(() => controller.abort(), 28000);
+      const timeoutId = setTimeout(() => controller.abort(), 26000);
 
       let res;
       try {
