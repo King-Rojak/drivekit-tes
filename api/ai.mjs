@@ -2,16 +2,17 @@
  * Rojak AI — clean Vercel Serverless backend
  * Provider: RunComputer (OpenAI-compatible Chat Completions)
  * Required env: RUNCOMPUTER_API_KEY
- * Optional env: RUNCOMPUTER_MODEL (default: glm-5.3-flash)
+ * Optional env: RUNCOMPUTER_MODEL (default: deepseek-v4.1-flash-1017)
  */
 
 const RUNCOMPUTER_URL = "https://api.runcomputer.id/v1/chat/completions";
-const DEFAULT_MODEL = "glm-5.3-flash";
+const DEFAULT_MODEL = "deepseek-v4.1-flash-1017";
 const UPSTREAM_TIMEOUT_MS = 24_000;
 const MAX_HISTORY_MESSAGES = 10;
 const MAX_MESSAGE_CHARS = 2_000;
 const MAX_TOTAL_CHARS = 6_000;
-const MAX_OUTPUT_TOKENS = 800;
+const MAX_OUTPUT_TOKENS = 650;
+const MAX_IMAGE_DATA_CHARS = 2_400_000;
 
 const ALLOWED_ORIGINS = new Set([
   "https://drivekit-rojak.my.id",
@@ -39,6 +40,8 @@ PRINSIP UTAMA
 
 KEAHLIAN EXCEL DAN SPREADSHEET
 - Bantu rumus, fungsi, lookup, logika, teks, tanggal, statistik, pivot, formatting, validasi data, dan pemecahan error.
+- Jika pengguna mengirim foto lembar kerja, baca dahulu huruf kolom, nomor baris, judul header, isi sel, dan instruksi soal. Tentukan alamat sel berdasarkan koordinat tabel yang terlihat; jangan menebak alamat yang tidak terbaca.
+- Untuk permintaan rumus dari foto, jawab ringkas: sebutkan sel tujuan lalu berikan rumus siap salin. Buat rumus sesingkat mungkin tanpa mengorbankan ketepatan. Jika koordinat tidak cukup jelas, minta foto lebih jelas atau tanyakan sel yang diperlukan.
 - Saat memberi rumus, jelaskan fungsi dan argumennya serta berikan contoh input dan hasil bila membantu.
 - Perhatikan perbedaan pemisah argumen koma (,) dan titik koma (;) berdasarkan pengaturan regional Excel pengguna. Jika relevan, berikan alternatif keduanya.
 - Jangan menebak struktur tabel. Nyatakan asumsi kolom/range dengan jelas atau minta contoh data bila diperlukan.
@@ -100,32 +103,67 @@ function normalizeMessages(input) {
   const normalized = [];
   let totalChars = 0;
 
-  for (const item of recent) {
-    if (!item || typeof item !== "object") {
-      return { error: "Format pesan tidak valid." };
-    }
-    if (item.role !== "user" && item.role !== "assistant") {
-      return { error: "Role pesan tidak valid." };
-    }
-    if (typeof item.content !== "string") {
-      return { error: "Isi pesan harus berupa teks." };
+  for (let index = 0; index < recent.length; index++) {
+    const item = recent[index];
+    if (!item || typeof item !== "object") return { error: "Format pesan tidak valid." };
+    if (item.role !== "user" && item.role !== "assistant") return { error: "Role pesan tidak valid." };
+
+    let content = item.content;
+    let textContent = "";
+    let hasImage = false;
+
+    if (typeof content === "string") {
+      textContent = content.trim();
+    } else if (Array.isArray(content)) {
+      if (item.role !== "user" || index !== recent.length - 1) {
+        return { error: "Lampiran gambar hanya boleh ada pada pesan pengguna terbaru." };
+      }
+      const parts = [];
+      for (const part of content) {
+        if (!part || typeof part !== "object") return { error: "Format konten gambar tidak valid." };
+        if (part.type === "text" && typeof part.text === "string") {
+          parts.push({ type: "text", text: part.text.slice(0, MAX_MESSAGE_CHARS) });
+          textContent += part.text;
+        } else if (part.type === "image_url" && typeof part.image_url?.url === "string") {
+          const url = part.image_url.url;
+          const match = url.match(/^data:image\/(jpeg|png|webp);base64,([A-Za-z0-9+/=]+)$/i);
+          if (!match) return { error: "Format foto tidak didukung. Gunakan JPG, PNG, atau WebP." };
+          if (url.length > MAX_IMAGE_DATA_CHARS) return { error: "Ukuran foto terlalu besar. Pilih foto yang lebih kecil." };
+          if (hasImage) return { error: "Kirim satu foto untuk setiap pesan." };
+          hasImage = true;
+          parts.push({ type: "image_url", image_url: { url, detail: "high" } });
+        } else {
+          return { error: "Format konten pesan tidak didukung." };
+        }
+      }
+      content = parts;
+    } else {
+      return { error: "Isi pesan harus berupa teks atau lampiran gambar." };
     }
 
-    const content = item.content.trim();
-    if (!content) continue;
-    if (content.length > MAX_MESSAGE_CHARS) {
-      return { error: `Setiap pesan maksimal ${MAX_MESSAGE_CHARS} karakter.` };
-    }
-    totalChars += content.length;
-    if (totalChars > MAX_TOTAL_CHARS) {
-      return { error: "Riwayat percakapan terlalu panjang. Mulai percakapan baru." };
-    }
+    if (textContent.length > MAX_MESSAGE_CHARS) return { error: `Setiap pesan maksimal ${MAX_MESSAGE_CHARS} karakter.` };
+    totalChars += textContent.length;
+    if (totalChars > MAX_TOTAL_CHARS) return { error: "Riwayat percakapan terlalu panjang. Mulai percakapan baru." };
+    if (!textContent.trim() && !hasImage) continue;
 
     const previous = normalized[normalized.length - 1];
-    // Failed earlier turns can leave two user messages adjacent in local history.
-    // Merge them into one turn rather than sending an invalid role sequence.
     if (previous?.role === item.role) {
-      previous.content += `\n\n${content}`;
+      // Merge adjacent text turns after a failed request; retain a single image
+      // attachment if the newest turn includes one.
+      if (Array.isArray(previous.content) && Array.isArray(content)) {
+        return { error: "Kirim satu foto per pesan. Mulai percakapan baru jika urutan chat sudah tidak sesuai." };
+      }
+      if (Array.isArray(content)) {
+        const priorText = typeof previous.content === "string" ? previous.content : "";
+        previous.content = [
+          ...(priorText ? [{ type: "text", text: priorText }] : []),
+          ...content,
+        ];
+      } else if (Array.isArray(previous.content)) {
+        previous.content.push({ type: "text", text: `Konteks pesan berikutnya: ${content}` });
+      } else {
+        previous.content += `\n\n${content}`;
+      }
     } else {
       normalized.push({ role: item.role, content });
     }
@@ -209,7 +247,7 @@ async function handler(req, res) {
     requestId,
     model,
     messageCount: checked.messages.length,
-    promptChars: SYSTEM_PROMPT.length + checked.messages.reduce((n, m) => n + m.content.length, 0),
+    promptChars: SYSTEM_PROMPT.length + checked.messages.reduce((n, m) => n + (typeof m.content === "string" ? m.content.length : m.content.reduce((sum, part) => sum + (part.text?.length || 0) + (part.image_url ? 1 : 0), 0)), 0),
     timeoutMs: UPSTREAM_TIMEOUT_MS,
   });
 
