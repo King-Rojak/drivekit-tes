@@ -17,9 +17,10 @@ const DEFAULT_RUNCOMPUTER_MODEL = "runcomputer/auto-hemat";
 
 const ALLOWED_ORIGINS = new Set([
   "https://drivekit-rojak.my.id",
+  "https://www.drivekit-rojak.my.id",
   "https://drivekit-rojak.vercel.app",
   "https://drivekit-tes.vercel.app",
-  "www.drivekit-rojak.my.id",
+  "http://localhost:3000",
   "http://localhost:5173",
   "http://127.0.0.1:3000",
 ]);
@@ -603,6 +604,7 @@ function setCorsHeaders(req, res) {
   }
 
   if (!ALLOWED_ORIGINS.has(origin)) {
+    console.warn("[Rojak AI] Origin ditolak:", origin);
     return false;
   }
 
